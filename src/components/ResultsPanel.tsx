@@ -157,7 +157,7 @@ export function ResultsPanel({
               {scanStage === 2 ? "SELESAI" : "PROSES"}
             </span>
             <span className="text-xs font-medium text-slate-800 sm:text-sm">
-              Tahap 1: Rule Engine 10 aturan inti &amp; sensor secret lokal (***REDACTED***)
+              Tahap 1: Rule Engine {CORE_RULES.length} aturan inti &amp; sensor secret lokal (***REDACTED***)
             </span>
           </li>
 
@@ -247,7 +247,7 @@ export function ResultsPanel({
                   Rule Engine &amp; Sensor Lokal (&lt; 500 ms)
                 </p>
                 <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                  Mendeteksi 10 aturan inti secara deterministik lalu menyensor setiap nilai rahasia menjadi{" "}
+                  Mendeteksi {CORE_RULES.length} aturan inti secara deterministik lalu menyensor setiap nilai rahasia menjadi{" "}
                   <code className="font-mono text-slate-800">***REDACTED***</code> sebelum keluar dari server.
                 </p>
               </div>
@@ -275,7 +275,7 @@ export function ResultsPanel({
           className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6"
         >
           <h2 id="rules-card-heading" className="text-base font-bold text-slate-900">
-            Cakupan 10 Aturan Inti MVP
+            Cakupan {CORE_RULES.length} Aturan Inti MVP
           </h2>
           <ul className="mt-3.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
             {CORE_RULES.map((rule) => (

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { containsUnmaskedSecret } from "@/lib/scanner/rules";
+import { CORE_RULES, containsUnmaskedSecret } from "@/lib/scanner/rules";
 import type { ScanFinding, ScanResult } from "@/lib/scanner/types";
 
 // ── Types ──
@@ -75,7 +75,7 @@ export async function enrichFindings(findings: ScanFinding[], simulateFallback?:
   if (simulateFallback) {
     return fallback(
       findings,
-      "Simulasi mode fallback (US-08) diaktifkan. Hasil penuh dari 10 aturan Rule Engine tetap ditampilkan."
+      `Simulasi mode fallback (US-08) diaktifkan. Hasil penuh dari ${CORE_RULES.length} aturan Rule Engine tetap ditampilkan.`
     );
   }
 
@@ -83,7 +83,7 @@ export async function enrichFindings(findings: ScanFinding[], simulateFallback?:
   if (!apiKey) {
     return fallback(
       findings,
-      "Kunci API Gemini belum terpasang di server. Hasil deteksi 10 aturan Rule Engine, status keputusan, dan patch bawaan tetap ditampilkan penuh."
+      `Kunci API Gemini belum terpasang di server. Hasil deteksi ${CORE_RULES.length} aturan Rule Engine, status keputusan, dan patch bawaan tetap ditampilkan penuh.`
     );
   }
 

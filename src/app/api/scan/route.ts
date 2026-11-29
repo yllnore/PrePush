@@ -20,10 +20,16 @@ const ALLOWED_SUBFOLDERS = new Set([
   "backend",
   "server",
   "client",
+  "infra",
+  "terraform",
+  "k8s",
+  "deploy",
 ]);
 
 const TARGET_FILE_RE =
-  /^(?:\.env(?:\.example|\.sample|\.local|\.production|\.development)?|\.gitignore|Dockerfile(?:\.[A-Za-z0-9_-]+)?|docker-compose\.ya?ml|compose\.ya?ml|package\.json)$/i;
+  /^(?:\.env(?:\.example|\.sample|\.local|\.production|\.development)?|\.gitignore|Dockerfile(?:\.[A-Za-z0-9_-]+)?|docker-compose\.ya?ml|compose\.ya?ml|package\.json|[A-Za-z0-9_.-]+\.tf)$/i;
+
+const WORKFLOW_PATH_RE = /^\.github\/workflows\/[^/]+\.ya?ml$/i;
 
 const GITHUB_URL_RE = /^https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:\/.*)?$/i;
 
@@ -40,6 +46,9 @@ function errorResponse(status: number, payload: ScanErrorPayload) {
 }
 
 function isTargetRepoPath(filePath: string): { match: boolean; scope: "Root" | "Subfolder" } {
+  if (WORKFLOW_PATH_RE.test(filePath)) {
+    return { match: true, scope: "Subfolder" };
+  }
   const parts = filePath.split("/");
   if (parts.length === 1) {
     return { match: TARGET_FILE_RE.test(parts[0]), scope: "Root" };

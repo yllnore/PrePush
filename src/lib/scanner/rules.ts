@@ -92,6 +92,46 @@ export const CORE_RULES: CoreRuleMeta[] = [
     severity: "warning",
     targetFiles: ".env / docker-compose.yml",
   },
+  {
+    id: "CFG-06",
+    category: "CI/CD",
+    shortLabel: "Workflow write-all / PR target",
+    description: "Mendeteksi GitHub Actions dengan permissions: write-all atau pull_request_target yang checkout kode PR.",
+    severity: "critical",
+    targetFiles: ".github/workflows/*.yml",
+  },
+  {
+    id: "CFG-07",
+    category: "CI/CD",
+    shortLabel: "Script injection di run:",
+    description: "Mendeteksi interpolasi langsung input PR/Issue (${{ github.event... }}) di blok run: GitHub Actions.",
+    severity: "critical",
+    targetFiles: ".github/workflows/*.yml",
+  },
+  {
+    id: "CFG-08",
+    category: "Container",
+    shortLabel: "Privileged / hostNetwork / docker.sock",
+    description: "Mendeteksi privileged: true, network_mode/hostNetwork host, mount docker.sock, atau runAsUser: 0.",
+    severity: "warning",
+    targetFiles: "docker-compose.yml / K8s YAML",
+  },
+  {
+    id: "CFG-09",
+    category: "Infra / IaC",
+    shortLabel: "Firewall 0.0.0.0/0 port sensitif",
+    description: "Mendeteksi aturan ingress 0.0.0.0/0 pada port admin/database sensitif atau seluruh port.",
+    severity: "warning",
+    targetFiles: "*.tf / Infra config",
+  },
+  {
+    id: "CFG-10",
+    category: "Web Security",
+    shortLabel: "CORS wildcard + credentials",
+    description: "Mendeteksi kombinasi CORS wildcard (*) dengan Access-Control-Allow-Credentials / credentials: true.",
+    severity: "warning",
+    targetFiles: "Config / .env / kode",
+  },
 ];
 
 // ── Placeholder Detection ──
@@ -315,6 +355,255 @@ function isUnpinnedImage(image: string, stageAliases: Set<string>): boolean {
   return tagIndex === -1 || lastSegment.slice(tagIndex + 1).toLowerCase() === "latest";
 }
 
+// ── Config Expansion Helpers ──
+
+const CORS_WILDCARD_LINE_RE =
+  /(?:CORS_ORIGIN|CORS_ALLOW_ORIGIN|ALLOWED_ORIGINS)\s*=\s*["']?\*["']?|Access-Control-Allow-Origin['":\s]+\*|origin\s*:\s*["']\*["']/i;
+
+const CORS_CREDENTIALS_LINE_RE =
+  /Access-Control-Allow-Credentials['":\s]+true|(?:CORS_ALLOW_CREDENTIALS|CORS_CREDENTIALS)\s*[=:]\s*["']?true["']?|\bcredentials\s*:\s*true\b|\bsupports_credentials\s*[=:]\s*true\b/i;
+
+const UNTRUSTED_GHA_EXPR_RE =
+  /\$\{\{\s*github\.(?:event\.(?:pull_request\.(?:title|body|head\.(?:ref|label))|issue\.(?:title|body)|comment\.body|review(?:_comment)?\.body|discussion\.(?:title|body))|head_ref)\s*\}\}/i;
+
+const SENSITIVE_PORT_RE = /\b(?:22|3389|5432|3306|27017|6379|9200|2375)\b/;
+
+function isWorkflowFile(file: ScannedInputFile): boolean {
+  if (/(?:^|\/)\.github\/workflows\/[^/]+\.ya?ml$/i.test(file.path)) return true;
+  return /^\s*on\s*:/m.test(file.content) && /^\s*jobs\s*:/m.test(file.content) && /^\s*runs-on\s*:/m.test(file.content);
+}
+
+function isKubernetesFile(file: ScannedInputFile): boolean {
+  return /^\s*apiVersion\s*:/m.test(file.content) && /^\s*kind\s*:/m.test(file.content);
+}
+
+function isTerraformOrInfraFile(file: ScannedInputFile): boolean {
+  return /\.tf$/i.test(file.path) || /\b(?:cidr_blocks|ipv6_cidr_blocks|source_ranges)\b/.test(file.content);
+}
+
+function scanExpandedConfigRules(
+  file: ScannedInputFile,
+  lines: string[],
+  pushFinding: (finding: Omit<ScanFinding, "id">) => void
+) {
+  // CFG-06 & CFG-07: GitHub Actions workflow checks
+  if (isWorkflowFile(file)) {
+    let hasPrTarget = false;
+    let runBlockIndent: number | null = null;
+
+    lines.forEach((rawLine, idx) => {
+      const lineNum = idx + 1;
+      const trimmed = rawLine.trim();
+      if (!trimmed || trimmed.startsWith("#")) return;
+
+      const indent = rawLine.length - rawLine.trimStart().length;
+      if (runBlockIndent !== null && indent <= runBlockIndent) {
+        runBlockIndent = null;
+      }
+
+      if (/^permissions\s*:\s*write-all\b/i.test(trimmed)) {
+        pushFinding({
+          ruleId: "CFG-06",
+          severity: "critical",
+          category: "CI/CD",
+          title: "Workflow Memiliki Izin permissions: write-all",
+          fileName: file.path,
+          line: lineNum,
+          maskedSnippet: `${lineNum} | ${trimmed}`,
+          impact:
+            "Izin write-all memberi GITHUB_TOKEN akses tulis ke seluruh repositori, rilis, dan paket, memperbesar dampak jika ada step yang disusupi.",
+          patch: "# Terapkan prinsip least privilege per cakupan\npermissions:\n  contents: read",
+          quickFixStep: "Batasi permissions workflow hanya pada scope yang diperlukan (mis. contents: read)",
+        });
+      }
+
+      if (/^(?:on\s*:\s*(?:\[[^\]]*)?|-\s*)?pull_request_target\b/i.test(trimmed)) {
+        hasPrTarget = true;
+      }
+
+      if (hasPrTarget && /\bref\s*:\s*\$\{\{\s*github\.event\.pull_request\.head\.(?:sha|ref)\s*\}\}/i.test(trimmed)) {
+        pushFinding({
+          ruleId: "CFG-06",
+          severity: "critical",
+          category: "CI/CD",
+          title: "pull_request_target Checkout Kode PR Tidak Tepercaya",
+          fileName: file.path,
+          line: lineNum,
+          maskedSnippet: `${lineNum} | ${trimmed}`,
+          impact:
+            "Menjalankan kode dari fork PR di konteks pull_request_target membuka celah pencurian secrets repositori oleh kontributor luar.",
+          patch: "# Gunakan event pull_request biasa jika tidak butuh akses tulis/secrets dari fork\non:\n  pull_request:",
+          quickFixStep: "Ganti pull_request_target ke pull_request atau hindari checkout head PR",
+        });
+      }
+
+      const runMatch = rawLine.match(/^(\s*)(?:-\s*)?run\s*:\s*(.*)$/);
+      if (runMatch) {
+        const inlineVal = runMatch[2].trim();
+        if (UNTRUSTED_GHA_EXPR_RE.test(inlineVal)) {
+          pushFinding({
+            ruleId: "CFG-07",
+            severity: "critical",
+            category: "CI/CD",
+            title: "Script Injection di Blok run: GitHub Actions",
+            fileName: file.path,
+            line: lineNum,
+            maskedSnippet: `${lineNum} | ${trimmed}`,
+            impact:
+              "Interpolasi langsung judul/isi PR atau nama branch ke shell run: memungkinkan penyerang mengeksekusi perintah arbitrer di runner CI.",
+            patch:
+              "# Oper nilai lewat env: lalu baca sebagai \"$PR_TITLE\" di shell\nenv:\n  PR_TITLE: ${{ github.event.pull_request.title }}\nrun: echo \"$PR_TITLE\"",
+            quickFixStep: "Pindahkan ekspresi ${{ github.event... }} dari run: ke env: sebelum dipakai di shell",
+          });
+        }
+        if (/^[|>][+-]?$/.test(inlineVal)) {
+          runBlockIndent = runMatch[1].length;
+        }
+      } else if (runBlockIndent !== null && UNTRUSTED_GHA_EXPR_RE.test(trimmed)) {
+        pushFinding({
+          ruleId: "CFG-07",
+          severity: "critical",
+          category: "CI/CD",
+          title: "Script Injection di Blok run: GitHub Actions",
+          fileName: file.path,
+          line: lineNum,
+          maskedSnippet: `${lineNum} | ${trimmed}`,
+          impact:
+            "Interpolasi langsung judul/isi PR atau nama branch ke shell run: memungkinkan penyerang mengeksekusi perintah arbitrer di runner CI.",
+          patch:
+            "# Oper nilai lewat env: lalu baca sebagai \"$PR_TITLE\" di shell\nenv:\n  PR_TITLE: ${{ github.event.pull_request.title }}\nrun: echo \"$PR_TITLE\"",
+          quickFixStep: "Pindahkan ekspresi ${{ github.event... }} dari run: ke env: sebelum dipakai di shell",
+        });
+      }
+    });
+  }
+
+  // CFG-08: Docker Compose / Kubernetes privileged, hostNetwork, docker.sock, runAsUser: 0
+  if (file.fileType === "docker-compose.yml" || isKubernetesFile(file)) {
+    lines.forEach((rawLine, idx) => {
+      const lineNum = idx + 1;
+      const trimmed = rawLine.trim();
+      if (!trimmed || trimmed.startsWith("#")) return;
+
+      const isRiskyContainerSetting =
+        /^(?:-\s*)?privileged\s*:\s*true\b/i.test(trimmed) ||
+        /^(?:-\s*)?(?:network_mode\s*:\s*["']?host["']?|hostNetwork\s*:\s*true|hostPID\s*:\s*true|hostIPC\s*:\s*true)\b/i.test(trimmed) ||
+        /\/var\/run\/docker\.sock\b/.test(trimmed) ||
+        /^(?:-\s*)?runAsUser\s*:\s*0\b/.test(trimmed);
+
+      if (isRiskyContainerSetting) {
+        pushFinding({
+          ruleId: "CFG-08",
+          severity: "warning",
+          category: "Container",
+          title: "Konfigurasi Container Privileged / Host Exposure",
+          fileName: file.path,
+          line: lineNum,
+          maskedSnippet: `${lineNum} | ${trimmed}`,
+          impact:
+            "Mode privileged, host network, docker.sock, atau UID 0 melemahkan isolasi container dan memudahkan eskalasi hak akses ke host.",
+          patch: "# Nonaktifkan privileged/hostNetwork dan jalankan sebagai user non-root\nprivileged: false\nrunAsNonRoot: true\nrunAsUser: 1000",
+          quickFixStep: "Hapus privileged: true, network_mode/hostNetwork host, mount docker.sock, atau runAsUser: 0",
+        });
+      }
+    });
+  }
+
+  // CFG-09: Terraform / IaC 0.0.0.0/0 on sensitive ports or all ports (excluding egress and 80/443)
+  if (isTerraformOrInfraFile(file)) {
+    let blockKind: "ingress" | "egress" | "other" = "other";
+    let blockDepth = 0;
+    let blockHasSensitiveOrAllPorts = false;
+
+    lines.forEach((rawLine, idx) => {
+      const lineNum = idx + 1;
+      const trimmed = rawLine.trim();
+      if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("//")) return;
+
+      if (/^ingress\s*\{/.test(trimmed)) {
+        blockKind = "ingress";
+        blockDepth = 1;
+        blockHasSensitiveOrAllPorts = false;
+      } else if (/^egress\s*\{/.test(trimmed)) {
+        blockKind = "egress";
+        blockDepth = 1;
+        blockHasSensitiveOrAllPorts = false;
+      } else if (blockDepth > 0) {
+        const opens = (trimmed.match(/\{/g) ?? []).length;
+        const closes = (trimmed.match(/\}/g) ?? []).length;
+        blockDepth += opens - closes;
+      }
+
+      const isAllPorts =
+        /from_port\s*=\s*0\b/.test(trimmed) ||
+        /to_port\s*=\s*0\b/.test(trimmed) ||
+        /protocol\s*=\s*["']-1["']/.test(trimmed) ||
+        /["']0-65535["']/.test(trimmed);
+
+      const isSensitivePort =
+        /(?:from_port|to_port|port|ports)\s*[:=]/.test(trimmed) && SENSITIVE_PORT_RE.test(trimmed);
+
+      if (isAllPorts || isSensitivePort) {
+        blockHasSensitiveOrAllPorts = true;
+      }
+
+      if (blockKind !== "egress" && /(?:0\.0\.0\.0\/0|::\/0)/.test(trimmed)) {
+        const localSensitive = blockHasSensitiveOrAllPorts || isSensitivePort || isAllPorts;
+        if (localSensitive) {
+          pushFinding({
+            ruleId: "CFG-09",
+            severity: "warning",
+            category: "Infra / IaC",
+            title: "Aturan Firewall Terbuka ke 0.0.0.0/0 pada Port Sensitif",
+            fileName: file.path,
+            line: lineNum,
+            maskedSnippet: `${lineNum} | ${trimmed}`,
+            impact:
+              "Membuka akses ingress dari seluruh internet (0.0.0.0/0) ke port admin/database atau seluruh port memicu serangan brute-force otomatis.",
+            patch: '# Batasi CIDR ingress hanya ke IP/subnet VPN atau internal\ncidr_blocks = ["10.0.0.0/8"]',
+            quickFixStep: "Batasi cidr_blocks/source_ranges dari 0.0.0.0/0 ke IP kantor atau subnet internal",
+          });
+        }
+      }
+
+      if (blockDepth <= 0) {
+        blockKind = "other";
+        blockDepth = 0;
+        blockHasSensitiveOrAllPorts = false;
+      }
+    });
+  }
+
+  // CFG-10: CORS wildcard (*) combined with credentials: true in the same file
+  const hasWildcardCors = lines.some((l) => {
+    const t = l.trim();
+    return t && !t.startsWith("#") && CORS_WILDCARD_LINE_RE.test(t);
+  });
+  if (hasWildcardCors) {
+    lines.forEach((rawLine, idx) => {
+      const lineNum = idx + 1;
+      const trimmed = rawLine.trim();
+      if (!trimmed || trimmed.startsWith("#")) return;
+      if (CORS_CREDENTIALS_LINE_RE.test(trimmed)) {
+        pushFinding({
+          ruleId: "CFG-10",
+          severity: "warning",
+          category: "Web Security",
+          title: "CORS Wildcard (*) Digabung dengan Credentials Aktif",
+          fileName: file.path,
+          line: lineNum,
+          maskedSnippet: `${lineNum} | ${trimmed}`,
+          impact:
+            "Mengaktifkan credentials: true bersama origin wildcard (*) melanggar spesifikasi browser dan berisiko membocorkan cookie/sesi jika origin direfleksikan.",
+          patch:
+            '# Gunakan origin domain spesifik jika credentials aktif\norigin: "https://app.domainanda.com",\ncredentials: true',
+          quickFixStep: "Ganti origin wildcard (*) ke domain eksplisit saat credentials diaktifkan",
+        });
+      }
+    });
+  }
+}
+
 // ── File Scanner ──
 
 export interface ScannedInputFile {
@@ -455,12 +744,7 @@ function scanSingleFile(file: ScannedInputFile): {
     }
 
     // 3. CFG-04: CORS wildcard (*)
-    if (
-      !trimmed.startsWith("#") &&
-      (/(?:CORS_ORIGIN|CORS_ALLOW_ORIGIN|ALLOWED_ORIGINS)\s*=\s*["']?\*["']?/i.test(trimmed) ||
-        /Access-Control-Allow-Origin['":\s]+\*/i.test(trimmed) ||
-        /origin\s*:\s*["']\*["']/i.test(trimmed))
-    ) {
+    if (!trimmed.startsWith("#") && CORS_WILDCARD_LINE_RE.test(trimmed)) {
       pushFinding({
         ruleId: "CFG-04",
         severity: "warning",
@@ -596,6 +880,9 @@ function scanSingleFile(file: ScannedInputFile): {
       });
     }
   }
+
+  // 7. Config Expansion Rules (CFG-06 .. CFG-10) — pass maskedLines so snippets never leak secrets
+  scanExpandedConfigRules(file, maskedLines, pushFinding);
 
   const hasCritical = findings.some((f) => f.severity === "critical");
   const hasWarning = findings.some((f) => f.severity === "warning");

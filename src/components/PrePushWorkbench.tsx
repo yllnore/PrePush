@@ -9,6 +9,7 @@ import { RulesReferenceModal } from "@/components/RulesReferenceModal";
 import { Toast } from "@/components/Toast";
 import { generatePrMarkdown } from "@/lib/scanner/markdown";
 import { DEMO_PRESETS, type DemoPreset } from "@/lib/scanner/presets";
+import { CORE_RULES } from "@/lib/scanner/rules";
 import {
   MAX_PAYLOAD_BYTES,
   MAX_PAYLOAD_LINES,
@@ -414,7 +415,7 @@ export function PrePushWorkbench() {
               onClick={() => setIsRulesModalOpen(true)}
               className="inline-flex min-h-[44px] items-center font-semibold text-slate-700 underline-offset-4 hover:text-slate-900 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2 sm:min-h-[32px]"
             >
-              Lihat 10 Aturan Inti
+              Lihat {CORE_RULES.length} Aturan Inti
             </button>
             <a
               href="#top"

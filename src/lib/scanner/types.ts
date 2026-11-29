@@ -28,11 +28,16 @@ export type RuleId =
   | "CFG-03"
   | "CFG-04"
   | "CFG-05"
+  | "CFG-06"
+  | "CFG-07"
+  | "CFG-08"
+  | "CFG-09"
+  | "CFG-10"
   | "INFO-PLACEHOLDER";
 
 export interface CoreRuleMeta {
   id: Exclude<RuleId, "INFO-PLACEHOLDER">;
-  category: "Secret" | "Git Hygiene" | "Container" | "Web Security" | "App Config";
+  category: "Secret" | "Git Hygiene" | "Container" | "Web Security" | "App Config" | "CI/CD" | "Infra / IaC";
   shortLabel: string;
   description: string;
   severity: "critical" | "warning";

@@ -219,6 +219,107 @@ const POSITIVE: CorpusSample[] = [
     secrets: [PW_PRESET],
     repoHasCommittedDotEnv: true,
   },
+  single(
+    "P29",
+    "positive",
+    "GitHub Actions dengan permissions: write-all",
+    ".github/workflows/deploy.yml",
+    "name: Deploy\non: [push]\npermissions: write-all\njobs:\n  run:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n",
+    ["CFG-06"]
+  ),
+  single(
+    "P30",
+    "positive",
+    "GitHub Actions pull_request_target checkout kode PR",
+    ".github/workflows/pr.yml",
+    [
+      "name: PR",
+      "on: pull_request_target",
+      "jobs:",
+      "  check:",
+      "    runs-on: ubuntu-latest",
+      "    steps:",
+      "      - uses: actions/checkout@v4",
+      "        with:",
+      "          ref: ${{ github.event.pull_request.head.sha }}",
+    ].join("\n"),
+    ["CFG-06"]
+  ),
+  single(
+    "P31",
+    "positive",
+    "GitHub Actions script injection di blok run:",
+    ".github/workflows/label.yml",
+    [
+      "name: Label",
+      "on: pull_request",
+      "jobs:",
+      "  greet:",
+      "    runs-on: ubuntu-latest",
+      "    steps:",
+      "      - name: Print title",
+      "        run: |",
+      "          echo \"Title: ${{ github.event.pull_request.title }}\"",
+    ].join("\n"),
+    ["CFG-07"]
+  ),
+  single(
+    "P32",
+    "positive",
+    "docker-compose privileged dan mount docker.sock",
+    "docker-compose.yml",
+    [
+      "services:",
+      "  runner:",
+      "    image: alpine:3.20",
+      "    privileged: true",
+      "    volumes:",
+      "      - /var/run/docker.sock:/var/run/docker.sock",
+    ].join("\n"),
+    ["CFG-08"]
+  ),
+  single(
+    "P33",
+    "positive",
+    "Kubernetes Pod hostNetwork: true dan runAsUser: 0",
+    "k8s/deployment.yaml",
+    [
+      "apiVersion: apps/v1",
+      "kind: Deployment",
+      "spec:",
+      "  template:",
+      "    spec:",
+      "      hostNetwork: true",
+      "      securityContext:",
+      "        runAsUser: 0",
+    ].join("\n"),
+    ["CFG-08"]
+  ),
+  single(
+    "P34",
+    "positive",
+    "Terraform ingress SSH 22 terbuka ke 0.0.0.0/0",
+    "infra/main.tf",
+    [
+      'resource "aws_security_group" "web" {',
+      "  ingress {",
+      "    from_port   = 22",
+      "    to_port     = 22",
+      '    protocol    = "tcp"',
+      '    cidr_blocks = ["0.0.0.0/0"]',
+      "  }",
+      "}",
+    ].join("\n"),
+    ["CFG-09"]
+  ),
+  single(
+    "P35",
+    "positive",
+    "CORS wildcard (*) digabung dengan credentials: true",
+    "server.js",
+    'app.use(cors({ origin: "*", credentials: true }));\n',
+    ["CFG-04", "CFG-10"]
+  ),
 ];
 
 // ── Negative samples (must stay clean: no critical or warning) ──
@@ -327,6 +428,95 @@ const NEGATIVE: CorpusSample[] = [
       null,
       2
     ),
+    []
+  ),
+  single(
+    "N15",
+    "negative",
+    "GitHub Actions aman memakai env: dan permissions minimal",
+    ".github/workflows/ci.yml",
+    [
+      "name: CI",
+      "on: pull_request",
+      "permissions:",
+      "  contents: read",
+      "concurrency:",
+      "  group: ci-${{ github.event.pull_request.number }}",
+      "jobs:",
+      "  test:",
+      "    runs-on: ubuntu-latest",
+      "    steps:",
+      "      - uses: actions/checkout@v4",
+      "      - env:",
+      "          PR_TITLE: ${{ github.event.pull_request.title }}",
+      "        run: echo \"$PR_TITLE\"",
+    ].join("\n"),
+    []
+  ),
+  single(
+    "N16",
+    "negative",
+    "Kubernetes Pod aman dengan runAsUser: 1000 dan hostNetwork: false",
+    "k8s/deployment.yaml",
+    [
+      "apiVersion: apps/v1",
+      "kind: Deployment",
+      "spec:",
+      "  template:",
+      "    spec:",
+      "      hostNetwork: false",
+      "      securityContext:",
+      "        runAsNonRoot: true",
+      "        runAsUser: 1000",
+    ].join("\n"),
+    []
+  ),
+  single(
+    "N17",
+    "negative",
+    "Terraform HTTPS 443 ke 0.0.0.0/0 dan egress all-traffic",
+    "infra/main.tf",
+    [
+      'resource "aws_security_group" "web" {',
+      "  ingress {",
+      "    from_port   = 443",
+      "    to_port     = 443",
+      '    protocol    = "tcp"',
+      '    cidr_blocks = ["0.0.0.0/0"]',
+      "  }",
+      "  egress {",
+      "    from_port   = 0",
+      "    to_port     = 0",
+      '    protocol    = "-1"',
+      '    cidr_blocks = ["0.0.0.0/0"]',
+      "  }",
+      "}",
+    ].join("\n"),
+    []
+  ),
+  single(
+    "N18",
+    "negative",
+    "Terraform ingress SSH dibatasi ke subnet internal",
+    "infra/bastion.tf",
+    [
+      'resource "aws_security_group" "bastion" {',
+      "  ingress {",
+      "    from_port   = 22",
+      "    to_port     = 22",
+      '    protocol    = "tcp"',
+      '    cidr_blocks = ["10.0.0.0/8"]',
+      "  }",
+      "}",
+    ].join("\n"),
+    []
+  ),
+  single(
+    "N19",
+    "negative",
+    "CORS dengan domain spesifik dan credentials: true",
+    "server.js",
+    'app.use(cors({ origin: "https://app.contoh.id", credentials: true }));\n',
     []
   ),
 ];

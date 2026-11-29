@@ -7,7 +7,7 @@ import type { ScanResult } from "../scanner/types";
 export const PR_BOT_COMMENT_MARKER = "<!-- prepush-pr-bot:v1 -->";
 
 const TARGET_BASENAME_RE =
-  /^(?:\.env(?:\.[A-Za-z0-9_.-]+)?|\.gitignore|Dockerfile(?:\.[A-Za-z0-9_-]+)?|docker-compose\.ya?ml|compose\.ya?ml|package\.json)$/i;
+  /^(?:\.env(?:\.[A-Za-z0-9_.-]+)?|\.gitignore|Dockerfile(?:\.[A-Za-z0-9_-]+)?|docker-compose\.ya?ml|compose\.ya?ml|package\.json|[A-Za-z0-9_.-]+\.tf)$/i;
 
 const WORKFLOW_PATH_RE = /^\.github\/workflows\/[^/]+\.ya?ml$/i;
 const IGNORED_PATH_RE = /(?:^|\/)(?:node_modules|\.next|\.git)(?:\/|$)/;

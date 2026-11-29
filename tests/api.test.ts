@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { POST } from "@/app/api/scan/route";
 import { checkRateLimit, resetRateLimits } from "@/lib/server/rate-limit";
@@ -361,5 +363,34 @@ describe("rule engine corpus", () => {
     assert.ok(metrics.falseDiscoveryRate <= 0.1);
     assert.equal(metrics.leakedSecretCount, 0);
     assert.ok(metrics.samples >= 30);
+  });
+
+  it("produces zero findings on this repository's own CI and PR Bot workflows", async () => {
+    for (const rel of [".github/workflows/ci.yml", ".github/workflows/prepush-pr-bot.yml"]) {
+      const content = fs.readFileSync(path.join(process.cwd(), rel), "utf8");
+      const response = await POST(scanRequest({ mode: "text", content, fileType: "auto", fileName: rel }));
+      const json = (await response.json()) as ScanResult;
+      assert.equal(response.status, 200);
+      assert.equal(json.status, "safe", `${rel} should be safe`);
+      assert.equal(json.findings.length, 0, `${rel} triggered unexpected findings`);
+    }
+  });
+
+  it("never leaks raw secrets in CFG-06..CFG-10 maskedSnippet when a secret shares the same line", async () => {
+    const workflowWithSecret = [
+      "on: pull_request",
+      "jobs:",
+      "  test:",
+      "    runs-on: ubuntu-latest",
+      "    steps:",
+      `      - run: echo "\${{ github.event.pull_request.title }}" # ${GHP}`,
+    ].join("\n");
+    const response = await POST(
+      scanRequest({ mode: "text", content: workflowWithSecret, fileType: "auto", fileName: ".github/workflows/test.yml" })
+    );
+    const json = (await response.json()) as ScanResult;
+    assert.equal(response.status, 200);
+    assert.ok(json.findings.some((f) => f.ruleId === "CFG-07"));
+    assert.ok(!JSON.stringify(json).includes(GHP));
   });
 });

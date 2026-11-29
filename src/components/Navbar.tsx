@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { RepoBranchIcon } from "@/components/Icons";
+import { CORE_RULES } from "@/lib/scanner/rules";
 
 interface NavbarProps {
   onOpenRules: () => void;
@@ -67,8 +68,8 @@ export function Navbar({
             onClick={onOpenRules}
             className="inline-flex min-h-[44px] items-center rounded-lg px-2.5 text-xs font-semibold text-slate-700 ui-interactive hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2 sm:px-3 sm:text-sm"
           >
-            <span className="sm:hidden">10 Aturan</span>
-            <span className="hidden sm:inline">10 Aturan Inti</span>
+            <span className="sm:hidden">{CORE_RULES.length} Aturan</span>
+            <span className="hidden sm:inline">{CORE_RULES.length} Aturan Inti</span>
           </button>
 
           <button

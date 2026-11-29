@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import { CORE_RULES } from "@/lib/scanner/rules";
 import "./globals.css";
 
 // ── Typography ──
@@ -24,7 +25,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"),
   title: "PrePush: Cek Secret & Konfigurasi Sebelum Git Push",
   description:
-    "Pemindai keamanan konfigurasi stateless dengan sensor secret lokal (***REDACTED***), 10 aturan inti, keputusan Siap Push, dan saran patch siap salin.",
+    `Pemindai keamanan konfigurasi stateless dengan sensor secret lokal (***REDACTED***), ${CORE_RULES.length} aturan inti, keputusan Siap Push, dan saran patch siap salin.`,
   openGraph: {
     title: "PrePush: Cek Secret & Konfigurasi Sebelum Git Push",
     description:
