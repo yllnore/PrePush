@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { enrichFindings } from "@/lib/server/gemini";
 import { checkRateLimit, getClientIp, githubPolicy, scanPolicy, type RateLimitDecision } from "@/lib/server/rate-limit";
+import { isBinaryContent } from "@/lib/scanner/file-upload";
 import { detectFileType, runDeterministicScan, type ScannedInputFile } from "@/lib/scanner/rules";
 import {
   MAX_GITHUB_FILES,
@@ -61,6 +62,15 @@ function isTargetRepoPath(filePath: string): { match: boolean; scope: "Root" | "
 
 function isValidGitHubSlug(slug: string): boolean {
   return slug !== "." && slug !== ".." && !slug.includes("..");
+}
+
+function isSafeRelativeFilePath(filePath: string): boolean {
+  if (!filePath || /[\u0000-\u001f\u007f]/.test(filePath)) return false;
+  if (filePath.startsWith("/") || filePath.startsWith("\\") || /^[A-Za-z]:/.test(filePath)) {
+    return false;
+  }
+  const segments = filePath.split(/[\\/]/);
+  return segments.every((seg) => seg.length > 0 && seg !== "." && seg !== "..");
 }
 
 async function fetchPublicGitHubConfigFiles(repoUrl: string): Promise<
@@ -378,6 +388,67 @@ export async function POST(request: Request) {
       files: [{ path: resolvedName, content: input.content, fileType: detectedType, scope: "Root" }],
       mode: "text",
       presetId: input.presetId,
+    });
+
+    const aiOutcome = await enrichFindings(baseResult.findings, input.simulateFallback);
+    return finalize(baseResult, aiOutcome, startedAt);
+  }
+
+  if (input.mode === "files") {
+    for (const file of input.files) {
+      if (!isSafeRelativeFilePath(file.path)) {
+        return errorResponse(400, {
+          code: "SCAN_FAILED",
+          title: "Path File Tidak Valid",
+          message: `Path file "${file.path.slice(0, 60)}" tidak diizinkan. Gunakan path relatif yang aman tanpa traversal (..).`,
+        });
+      }
+      if (isBinaryContent(file.content)) {
+        return errorResponse(400, {
+          code: "SCAN_FAILED",
+          title: "File Biner Tidak Didukung",
+          message: `File "${file.path.slice(0, 60)}" terdeteksi sebagai file biner atau non-teks. Unggah hanya file konfigurasi berbasis teks.`,
+        });
+      }
+    }
+
+    if (input.files.every((file) => file.content.trim().length === 0)) {
+      return errorResponse(400, {
+        code: "EMPTY_INPUT",
+        title: "Input Konfigurasi Masih Kosong",
+        message: "Semua file yang diunggah masih kosong. Pastikan minimal satu file memiliki isi konfigurasi.",
+      });
+    }
+
+    const totalBytes = input.files.reduce((sum, file) => sum + Buffer.byteLength(file.content, "utf8"), 0);
+    if (totalBytes > MAX_PAYLOAD_BYTES) {
+      const kb = Math.round(totalBytes / 1024);
+      return errorResponse(413, {
+        code: "PAYLOAD_TOO_LARGE",
+        title: "Batas Payload (> 100 KB)",
+        message: `Total ukuran semua file melebihi batas 100 KB (${kb} KB). Kurangi jumlah atau ukuran file agar pemindaian tetap cepat.`,
+      });
+    }
+
+    const totalLines = input.files.reduce((sum, file) => sum + file.content.split(/\r?\n/).length, 0);
+    if (totalLines > MAX_PAYLOAD_LINES) {
+      return errorResponse(413, {
+        code: "TOO_MANY_LINES",
+        title: "Batas Baris (> 2.000 baris)",
+        message: `Total baris semua file mencapai ${totalLines.toLocaleString("id-ID")} baris (maksimal 2.000 baris).`,
+      });
+    }
+
+    const scannedFiles: ScannedInputFile[] = input.files.map((file) => ({
+      path: file.path,
+      content: file.content,
+      fileType: detectFileType(file.content, "auto", file.path),
+      scope: file.path.includes("/") ? "Subfolder" : "Root",
+    }));
+
+    const baseResult = runDeterministicScan({
+      files: scannedFiles,
+      mode: "files",
     });
 
     const aiOutcome = await enrichFindings(baseResult.findings, input.simulateFallback);

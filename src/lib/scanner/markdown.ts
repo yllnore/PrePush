@@ -29,6 +29,8 @@ export function generatePrMarkdown(result: ScanResult): string {
 
   if (result.mode === "github" && result.repoUrl) {
     lines.push(`- **Sumber:** ${result.repoUrl} (${result.scannedFiles.length} file diperiksa)`);
+  } else if (result.mode === "files") {
+    lines.push(`- **Sumber:** Upload Multi-File (${result.scannedFiles.length} file diperiksa)`);
   }
 
   lines.push("");

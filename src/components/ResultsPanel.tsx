@@ -7,6 +7,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   CopyIcon,
+  FileTextIcon,
   ShieldLockIcon,
 } from "@/components/Icons";
 import { CORE_RULES } from "@/lib/scanner/rules";
@@ -24,8 +25,13 @@ interface ResultsPanelProps {
   error: ScanErrorPayload | null;
   result: ScanResult | null;
   copiedFindingId: string | null;
+  canGenerateEnvExample: boolean;
+  envVariableCount: number;
+  gitignoreAddedCount: number;
   onCopyPatch: (finding: ScanFinding) => void;
   onOpenPrModal: () => void;
+  onOpenEnvExampleModal: () => void;
+  onOpenGitignoreModal: () => void;
   onSwitchToTextMode: () => void;
   onRetryPreset: () => void;
   onBackToInputMobile: () => void;
@@ -106,6 +112,28 @@ const SEVERITY_BADGE: Record<
   },
 };
 
+const SCANNED_FILE_STATUS_BADGE: Record<
+  ScanResult["scannedFiles"][number]["status"],
+  { label: string; className: string }
+> = {
+  pass: {
+    label: "LOLOS",
+    className: "border-emerald-200 bg-emerald-50 text-emerald-800",
+  },
+  critical: {
+    label: "KRITIS",
+    className: "border-red-200 bg-red-50 text-red-800",
+  },
+  warning: {
+    label: "CEK",
+    className: "border-amber-200 bg-amber-50 text-amber-800",
+  },
+  info: {
+    label: "INFO",
+    className: "border-slate-200 bg-slate-100 text-slate-700",
+  },
+};
+
 function formatSeconds(ms: number): string {
   const sec = Math.max(0.01, ms / 1000);
   return `${sec.toFixed(sec < 1 ? 2 : 1).replace(".", ",")} dtk`;
@@ -117,8 +145,13 @@ export function ResultsPanel({
   error,
   result,
   copiedFindingId,
+  canGenerateEnvExample,
+  envVariableCount,
+  gitignoreAddedCount,
   onCopyPatch,
   onOpenPrModal,
+  onOpenEnvExampleModal,
+  onOpenGitignoreModal,
   onSwitchToTextMode,
   onRetryPreset,
   onBackToInputMobile,
@@ -330,7 +363,13 @@ export function ResultsPanel({
         >
           <ArrowLeftIcon className="h-4 w-4" />
           <span>
-            Ubah Input ({result.mode === "github" ? "Repo GitHub" : result.detectedFileType})
+            Ubah Input (
+            {result.mode === "github"
+              ? "Repo GitHub"
+              : result.mode === "files"
+                ? `${result.scannedFiles.length} File`
+                : result.detectedFileType}
+            )
           </span>
         </button>
         <span className="font-mono text-xs text-slate-600">
@@ -376,6 +415,106 @@ export function ResultsPanel({
           </button>
         </div>
       </section>
+
+      {/* Generator Otomatis (.env.example & .gitignore) */}
+      <section
+        aria-label="Generator file konfigurasi aman"
+        className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5"
+      >
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <h3 className="text-sm font-bold text-slate-900">
+              Generator File Aman (1-Klik)
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-600">
+              Buat template aman tanpa nilai rahasia atau lengkapi aturan{" "}
+              <code className="font-mono text-slate-800">.gitignore</code> sebelum push.
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <button
+              type="button"
+              disabled={!canGenerateEnvExample}
+              onClick={onOpenEnvExampleModal}
+              title={
+                canGenerateEnvExample
+                  ? "Buat pratinjau .env.example aman tanpa nilai rahasia"
+                  : "Aktif bila input/file .env atau variabel KEY=VALUE terdeteksi"
+              }
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-slate-400 bg-white px-3.5 text-xs font-semibold text-slate-900 ui-press hover:bg-slate-100 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-50 disabled:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2 sm:min-h-[38px]"
+            >
+              <FileTextIcon className="h-4 w-4 shrink-0" />
+              <span>Buat .env.example</span>
+              {canGenerateEnvExample && envVariableCount > 0 ? (
+                <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700">
+                  {envVariableCount}
+                </span>
+              ) : null}
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenGitignoreModal}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-slate-400 bg-white px-3.5 text-xs font-semibold text-slate-900 ui-press hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2 sm:min-h-[38px]"
+            >
+              <FileTextIcon className="h-4 w-4 shrink-0 text-blue-700" />
+              <span>Saran .gitignore</span>
+              {gitignoreAddedCount > 0 ? (
+                <span className="rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-blue-800">
+                  +{gitignoreAddedCount}
+                </span>
+              ) : null}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Scanned Files Summary (Multi-File / GitHub Mode) */}
+      {(result.mode === "files" || result.mode === "github") &&
+      result.scannedFiles.length > 0 ? (
+        <section
+          aria-labelledby="scanned-files-heading"
+          className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h3 id="scanned-files-heading" className="text-sm font-bold text-slate-900">
+              {result.mode === "files"
+                ? "Daftar File yang Dipindai"
+                : "File Repo GitHub yang Diperiksa"}
+            </h3>
+            <span className="font-mono text-xs text-slate-600">
+              {result.scannedFiles.length} file
+            </span>
+          </div>
+
+          <ul className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {result.scannedFiles.map((file) => {
+              const badge = SCANNED_FILE_STATUS_BADGE[file.status];
+              return (
+                <li
+                  key={file.path}
+                  className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-mono text-xs font-semibold text-slate-900">
+                      {file.path}
+                    </p>
+                    <p className="mt-0.5 truncate text-xs text-slate-600">
+                      {file.scope}: {file.note}
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-bold ${badge.className}`}
+                  >
+                    {badge.label}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : null}
 
       {/* Privacy-First Masking Proof (US-04) */}
       <section

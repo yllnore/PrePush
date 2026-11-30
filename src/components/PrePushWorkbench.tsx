@@ -1,12 +1,21 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CodeEditorPanel } from "@/components/CodeEditorPanel";
+import { CodeEditorPanel, type WorkbenchMode } from "@/components/CodeEditorPanel";
+import { GeneratorModal, type GeneratorKind } from "@/components/GeneratorModal";
 import { Navbar } from "@/components/Navbar";
 import { PrMarkdownModal } from "@/components/PrMarkdownModal";
 import { ResultsPanel } from "@/components/ResultsPanel";
 import { RulesReferenceModal } from "@/components/RulesReferenceModal";
 import { Toast } from "@/components/Toast";
+import {
+  validateAndMergeUploadedFiles,
+  type UploadedFileItem,
+} from "@/lib/scanner/file-upload";
+import {
+  generateEnvExample,
+  generateGitignoreSuggestion,
+} from "@/lib/scanner/generators";
 import { generatePrMarkdown } from "@/lib/scanner/markdown";
 import { DEMO_PRESETS, type DemoPreset } from "@/lib/scanner/presets";
 import { CORE_RULES } from "@/lib/scanner/rules";
@@ -20,10 +29,11 @@ import {
 } from "@/lib/scanner/types";
 
 export function PrePushWorkbench() {
-  const [mode, setMode] = useState<"text" | "github">("text");
+  const [mode, setMode] = useState<WorkbenchMode>("text");
   const [content, setContent] = useState("");
   const [fileType, setFileType] = useState<FileTypeOption>("auto");
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
+  const [uploadedFiles, setUploadedFiles] = useState<UploadedFileItem[]>([]);
   const [repoUrl, setRepoUrl] = useState("");
 
   const [isScanning, setIsScanning] = useState(false);
@@ -35,6 +45,9 @@ export function PrePushWorkbench() {
 
   const [isPrModalOpen, setIsPrModalOpen] = useState(false);
   const [isRulesModalOpen, setIsRulesModalOpen] = useState(false);
+  const [activeGeneratorModal, setActiveGeneratorModal] =
+    useState<GeneratorKind | null>(null);
+  const [generatorCopied, setGeneratorCopied] = useState(false);
   const [prCopied, setPrCopied] = useState(false);
   const [copiedFindingId, setCopiedFindingId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -49,6 +62,70 @@ export function PrePushWorkbench() {
     () => (result ? generatePrMarkdown(result) : ""),
     [result]
   );
+
+  const envExampleData = useMemo(() => {
+    if (!result) return { content: "", variableCount: 0, enabled: false };
+
+    let sourceText = "";
+    let hasEnvFile = result.detectedFileType === ".env";
+
+    if (result.mode === "text") {
+      sourceText = content;
+    } else if (result.mode === "files") {
+      const envFiles = uploadedFiles.filter((f) => {
+        const base = f.path.split("/").pop()?.toLowerCase() ?? "";
+        return (
+          base === ".env" ||
+          (base.startsWith(".env.") && !base.endsWith(".example") && !base.endsWith(".sample"))
+        );
+      });
+      if (envFiles.length > 0) {
+        hasEnvFile = true;
+        sourceText = envFiles.map((f) => f.content).join("\n");
+      } else {
+        sourceText = uploadedFiles.map((f) => f.content).join("\n");
+      }
+    } else {
+      hasEnvFile =
+        hasEnvFile ||
+        result.scannedFiles.some((f) => {
+          const base = f.path.split("/").pop()?.toLowerCase() ?? "";
+          return base === ".env" || (base.startsWith(".env.") && !base.endsWith(".example"));
+        });
+      sourceText = result.maskedPayloadText;
+    }
+
+    const generated = generateEnvExample(sourceText);
+    const enabled = generated.variableCount > 0 && (hasEnvFile || result.mode === "text" || result.mode === "files");
+    return {
+      ...generated,
+      enabled,
+    };
+  }, [content, result, uploadedFiles]);
+
+  const gitignoreData = useMemo(() => {
+    if (!result) {
+      return { content: "", addedEntries: [] as string[], isComplete: false };
+    }
+
+    let existingContent: string | undefined;
+    let fileNames: string[] | undefined;
+
+    if (result.mode === "files") {
+      const gitignoreFile = uploadedFiles.find((f) => {
+        const base = f.path.split("/").pop()?.toLowerCase() ?? "";
+        return base === ".gitignore";
+      });
+      existingContent = gitignoreFile?.content;
+      fileNames = uploadedFiles.map((f) => f.path);
+    } else if (result.mode === "text" && result.detectedFileType === ".gitignore") {
+      existingContent = content;
+    } else if (result.scannedFiles.length > 0) {
+      fileNames = result.scannedFiles.map((f) => f.path);
+    }
+
+    return generateGitignoreSuggestion(existingContent, fileNames);
+  }, [content, result, uploadedFiles]);
 
   useEffect(() => {
     return () => {
@@ -100,6 +177,10 @@ export function PrePushWorkbench() {
             fileType: FileTypeOption;
             fileName?: string;
             presetId?: string;
+          }
+        | {
+            mode: "files";
+            files: Array<{ path: string; content: string }>;
           }
         | {
             mode: "github";
@@ -242,15 +323,93 @@ export function PrePushWorkbench() {
     });
   }, [executeScan, repoUrl]);
 
+  const handleAddUploadedFiles = useCallback(
+    async (fileList: FileList | File[]) => {
+      const filesArray = Array.from(fileList);
+      if (filesArray.length === 0) return;
+
+      // Reject >100 KB per single file early before reading huge binary blobs
+      const oversized = filesArray.find((f) => f.size > MAX_PAYLOAD_BYTES);
+      if (oversized) {
+        const kb = Math.round(oversized.size / 1024);
+        setInlineError(
+          `File "${oversized.name}" berukuran ${kb} KB (melebihi batas total 100 KB). Pilih file konfigurasi yang lebih kecil.`
+        );
+        return;
+      }
+
+      try {
+        const incoming = await Promise.all(
+          filesArray.map(async (file) => ({
+            path:
+              ("webkitRelativePath" in file && file.webkitRelativePath) ||
+              file.name,
+            content: await file.text(),
+          }))
+        );
+
+        const validated = validateAndMergeUploadedFiles(uploadedFiles, incoming);
+        if (!validated.ok) {
+          setInlineError(validated.error ?? "File yang dipilih tidak valid.");
+          return;
+        }
+
+        setUploadedFiles(validated.files);
+        setInlineError(null);
+        setError(null);
+      } catch {
+        setInlineError(
+          "Gagal membaca salah satu file dari perangkat. Pastikan file dapat diakses dan berformat teks."
+        );
+      }
+    },
+    [uploadedFiles]
+  );
+
+  const handleRemoveUploadedFile = useCallback((path: string) => {
+    setUploadedFiles((prev) => prev.filter((item) => item.path !== path));
+    setInlineError(null);
+  }, []);
+
+  const handleClearUploadedFiles = useCallback(() => {
+    setUploadedFiles([]);
+    setInlineError(null);
+  }, []);
+
+  const handleScanFiles = useCallback(() => {
+    if (uploadedFiles.length === 0) {
+      setInlineError(
+        "Belum ada file yang dipilih. Seret atau pilih 1–10 file konfigurasi terlebih dahulu."
+      );
+      return;
+    }
+
+    const hasNonEmpty = uploadedFiles.some((f) => f.content.trim().length > 0);
+    if (!hasNonEmpty) {
+      setInlineError(
+        "Semua file yang dipilih masih kosong. Pastikan minimal ada 1 file konfigurasi yang berisi teks."
+      );
+      return;
+    }
+
+    void executeScan({
+      mode: "files",
+      files: uploadedFiles.map((f) => ({ path: f.path, content: f.content })),
+    });
+  }, [executeScan, uploadedFiles]);
+
   const handleReset = useCallback(() => {
     setContent("");
     setFileType("auto");
     setActivePresetId(null);
+    setUploadedFiles([]);
     setResult(null);
     setError(null);
     setInlineError(null);
     setIsEditingResult(false);
     setPrCopied(false);
+    setActiveGeneratorModal(null);
+    setGeneratorCopied(false);
   }, []);
 
   const handleCopyPatch = useCallback(
@@ -303,6 +462,69 @@ export function PrePushWorkbench() {
   const handleBackToInputMobile = useCallback(() => {
     inputSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, []);
+
+  const handleOpenGeneratorModal = useCallback((kind: GeneratorKind) => {
+    setGeneratorCopied(false);
+    setActiveGeneratorModal(kind);
+  }, []);
+
+  const generatorModalConfig = useMemo(() => {
+    if (activeGeneratorModal === "env-example") {
+      return {
+        kind: "env-example" as const,
+        title: "Pratinjau .env.example Aman",
+        subtitle:
+          "Semua nilai variabel diganti placeholder YOUR_<KEY> agar aman dibagikan ke tim dan di-commit ke Git.",
+        content: envExampleData.content,
+        fileName: ".env.example",
+        badgeText: `${envExampleData.variableCount} Variabel Disensor`,
+        badgeTone: "emerald" as const,
+      };
+    }
+
+    return {
+      kind: "gitignore" as const,
+      title: "Saran Aturan .gitignore",
+      subtitle: gitignoreData.isComplete
+        ? "File .gitignore Anda sudah mencakup seluruh entri keamanan inti PrePush."
+        : "Tambahkan entri berikut ke .gitignore agar file sensitif dan artifak lokal tidak ikut ter-push.",
+      content: gitignoreData.content,
+      fileName: ".gitignore",
+      badgeText: gitignoreData.isComplete
+        ? "Sudah Lengkap"
+        : `+${gitignoreData.addedEntries.length} Entri Disarankan`,
+      badgeTone: gitignoreData.isComplete ? ("emerald" as const) : ("blue" as const),
+    };
+  }, [activeGeneratorModal, envExampleData, gitignoreData]);
+
+  const handleCopyGeneratorContent = useCallback(async () => {
+    const ok = await copyToClipboard(generatorModalConfig.content);
+    setGeneratorCopied(ok);
+    showToast(
+      ok
+        ? `Isi ${generatorModalConfig.fileName} disalin ke clipboard.`
+        : `Gagal menyalin otomatis. Blok teks ${generatorModalConfig.fileName} secara manual.`
+    );
+  }, [copyToClipboard, generatorModalConfig.content, generatorModalConfig.fileName, showToast]);
+
+  const handleDownloadGeneratorContent = useCallback(() => {
+    try {
+      const blob = new Blob([generatorModalConfig.content], {
+        type: "text/plain;charset=utf-8",
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = generatorModalConfig.fileName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(url);
+      showToast(`File ${generatorModalConfig.fileName} berhasil diunduh.`);
+    } catch {
+      showToast(`Gagal mengunduh ${generatorModalConfig.fileName}. Gunakan tombol Salin.`);
+    }
+  }, [generatorModalConfig.content, generatorModalConfig.fileName, showToast]);
 
   const hasResultsLayout = Boolean(result);
 
@@ -359,6 +581,10 @@ export function PrePushWorkbench() {
               onFileTypeChange={setFileType}
               activePresetId={activePresetId}
               onSelectPreset={handleSelectPreset}
+              uploadedFiles={uploadedFiles}
+              onAddUploadedFiles={handleAddUploadedFiles}
+              onRemoveUploadedFile={handleRemoveUploadedFile}
+              onClearUploadedFiles={handleClearUploadedFiles}
               repoUrl={repoUrl}
               onRepoUrlChange={(val) => {
                 setRepoUrl(val);
@@ -370,6 +596,7 @@ export function PrePushWorkbench() {
               isEditingResult={isEditingResult}
               onToggleEditMode={setIsEditingResult}
               onScanText={handleScanText}
+              onScanFiles={handleScanFiles}
               onScanRepo={handleScanRepo}
               onReset={handleReset}
               inlineError={inlineError}
@@ -390,8 +617,13 @@ export function PrePushWorkbench() {
               error={error}
               result={result}
               copiedFindingId={copiedFindingId}
+              canGenerateEnvExample={envExampleData.enabled}
+              envVariableCount={envExampleData.variableCount}
+              gitignoreAddedCount={gitignoreData.addedEntries.length}
               onCopyPatch={handleCopyPatch}
               onOpenPrModal={handleOpenPrModal}
+              onOpenEnvExampleModal={() => handleOpenGeneratorModal("env-example")}
+              onOpenGitignoreModal={() => handleOpenGeneratorModal("gitignore")}
               onSwitchToTextMode={() => {
                 setMode("text");
                 setError(null);
@@ -433,6 +665,21 @@ export function PrePushWorkbench() {
         copied={prCopied}
         onCopy={handleCopyPrMarkdown}
         onClose={() => setIsPrModalOpen(false)}
+      />
+
+      <GeneratorModal
+        isOpen={activeGeneratorModal !== null}
+        kind={generatorModalConfig.kind}
+        title={generatorModalConfig.title}
+        subtitle={generatorModalConfig.subtitle}
+        content={generatorModalConfig.content}
+        fileName={generatorModalConfig.fileName}
+        badgeText={generatorModalConfig.badgeText}
+        badgeTone={generatorModalConfig.badgeTone}
+        copied={generatorCopied}
+        onCopy={handleCopyGeneratorContent}
+        onDownload={handleDownloadGeneratorContent}
+        onClose={() => setActiveGeneratorModal(null)}
       />
 
       <RulesReferenceModal

@@ -920,7 +920,7 @@ function scanSingleFile(file: ScannedInputFile): {
 
 export function runDeterministicScan(params: {
   files: ScannedInputFile[];
-  mode: "text" | "github";
+  mode: ScanResult["mode"];
   repoUrl?: string;
   presetId?: string;
   repoHasCommittedDotEnv?: boolean;
@@ -1070,6 +1070,26 @@ function buildChecklist(files: ScannedInputFile[], findings: ScanFinding[]): Che
 }
 
 // ── Leak guard ──
+
+/** Masks any secret-shaped value or PEM header in a single line of text. */
+export function redactSecretsInLine(line: string): string {
+  if (PEM_BEGIN_RE.test(line)) {
+    return line.replace(PEM_BEGIN_RE, "***REDACTED***");
+  }
+  let masked = line;
+  for (const matcher of SECRET_MATCHERS) {
+    const before = masked;
+    masked = masked.replace(matcher.regex, (...args: unknown[]) => {
+      const hasGroups = typeof args[args.length - 1] === "object";
+      const groupEnd = args.length - (hasGroups ? 3 : 2);
+      const match = args.slice(0, groupEnd).map((part) => (part === undefined ? "" : String(part)));
+      if (isPlaceholderValue(matcher.secretOf(match))) return match[0];
+      if (matcher.accept && !matcher.accept(match, before)) return match[0];
+      return matcher.mask(match);
+    });
+  }
+  return masked;
+}
 
 /** True when text still contains a secret-shaped value (not a placeholder and not already masked). */
 export function containsUnmaskedSecret(text: string): boolean {

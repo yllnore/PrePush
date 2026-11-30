@@ -1,10 +1,25 @@
 "use client";
 
-import { useMemo, useRef, type KeyboardEvent, type RefObject } from "react";
-import { ShieldLockIcon } from "@/components/Icons";
+import {
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
+import {
+  FileTextIcon,
+  ShieldLockIcon,
+  TrashIcon,
+  UploadIcon,
+} from "@/components/Icons";
+import { formatFileSize, type UploadedFileItem } from "@/lib/scanner/file-upload";
 import { DEMO_PRESETS, type DemoPreset } from "@/lib/scanner/presets";
 import {
   FILE_TYPE_OPTIONS,
+  MAX_GITHUB_FILES,
   MAX_PAYLOAD_BYTES,
   MAX_PAYLOAD_LINES,
   type FileTypeOption,
@@ -12,15 +27,21 @@ import {
   type Severity,
 } from "@/lib/scanner/types";
 
+export type WorkbenchMode = "text" | "files" | "github";
+
 interface CodeEditorPanelProps {
-  mode: "text" | "github";
-  onModeChange: (mode: "text" | "github") => void;
+  mode: WorkbenchMode;
+  onModeChange: (mode: WorkbenchMode) => void;
   content: string;
   onContentChange: (value: string) => void;
   fileType: FileTypeOption;
   onFileTypeChange: (value: FileTypeOption) => void;
   activePresetId: string | null;
   onSelectPreset: (preset: DemoPreset) => void;
+  uploadedFiles: UploadedFileItem[];
+  onAddUploadedFiles: (files: FileList | File[]) => void;
+  onRemoveUploadedFile: (path: string) => void;
+  onClearUploadedFiles: () => void;
   repoUrl: string;
   onRepoUrlChange: (value: string) => void;
   repoUrlInputRef: RefObject<HTMLInputElement | null>;
@@ -29,6 +50,7 @@ interface CodeEditorPanelProps {
   isEditingResult: boolean;
   onToggleEditMode: (editing: boolean) => void;
   onScanText: () => void;
+  onScanFiles: () => void;
   onScanRepo: () => void;
   onReset: () => void;
   inlineError: string | null;
@@ -81,6 +103,10 @@ export function CodeEditorPanel({
   onFileTypeChange,
   activePresetId,
   onSelectPreset,
+  uploadedFiles,
+  onAddUploadedFiles,
+  onRemoveUploadedFile,
+  onClearUploadedFiles,
   repoUrl,
   onRepoUrlChange,
   repoUrlInputRef,
@@ -89,12 +115,16 @@ export function CodeEditorPanel({
   isEditingResult,
   onToggleEditMode,
   onScanText,
+  onScanFiles,
   onScanRepo,
   onReset,
   inlineError,
 }: CodeEditorPanelProps) {
   const textTabRef = useRef<HTMLButtonElement>(null);
+  const filesTabRef = useRef<HTMLButtonElement>(null);
   const githubTabRef = useRef<HTMLButtonElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [isDragging, setIsDragging] = useState(false);
 
   const metrics = useMemo(() => {
     const bytes = new TextEncoder().encode(content).length;
@@ -108,6 +138,17 @@ export function CodeEditorPanel({
       overLines: lines > MAX_PAYLOAD_LINES,
     };
   }, [content]);
+
+  const uploadMetrics = useMemo(() => {
+    const totalBytes = uploadedFiles.reduce((sum, item) => sum + item.bytes, 0);
+    const totalLines = uploadedFiles.reduce((sum, item) => sum + item.lines, 0);
+    return {
+      count: uploadedFiles.length,
+      totalBytes,
+      totalKbLabel: formatFileSize(totalBytes),
+      totalLines,
+    };
+  }, [uploadedFiles]);
 
   const highlightedLineMap = useMemo(() => {
     const map = new Map<number, Severity>();
@@ -123,15 +164,61 @@ export function CodeEditorPanel({
   }, [result]);
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+    const order: WorkbenchMode[] = ["text", "files", "github"];
+    const refMap: Record<WorkbenchMode, RefObject<HTMLButtonElement | null>> = {
+      text: textTabRef,
+      files: filesTabRef,
+      github: githubTabRef,
+    };
+    const currentIndex = order.indexOf(mode);
+
+    if (event.key === "ArrowRight") {
       event.preventDefault();
-      if (mode === "text") {
-        onModeChange("github");
-        githubTabRef.current?.focus();
-      } else {
-        onModeChange("text");
-        textTabRef.current?.focus();
-      }
+      const next = order[(currentIndex + 1) % order.length];
+      onModeChange(next);
+      refMap[next].current?.focus();
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      const prev = order[(currentIndex - 1 + order.length) % order.length];
+      onModeChange(prev);
+      refMap[prev].current?.focus();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      onModeChange("text");
+      textTabRef.current?.focus();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      onModeChange("github");
+      githubTabRef.current?.focus();
+    }
+  };
+
+  const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    if (event.target.files && event.target.files.length > 0) {
+      onAddUploadedFiles(event.target.files);
+    }
+    event.target.value = "";
+  };
+
+  const handleDropZoneDragOver = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!isDragging) setIsDragging(true);
+  };
+
+  const handleDropZoneDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+    setIsDragging(false);
+  };
+
+  const handleDropZoneDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setIsDragging(false);
+    if (event.dataTransfer.files && event.dataTransfer.files.length > 0) {
+      onAddUploadedFiles(event.dataTransfer.files);
     }
   };
 
@@ -155,7 +242,7 @@ export function CodeEditorPanel({
         <div
           role="tablist"
           aria-label="Pilih sumber pemindaian"
-          className="grid w-full grid-cols-2 rounded-lg bg-slate-100 p-1 sm:inline-grid sm:w-auto"
+          className="grid w-full grid-cols-3 rounded-lg bg-slate-100 p-1 sm:inline-grid sm:w-auto"
         >
           <button
             ref={textTabRef}
@@ -167,7 +254,7 @@ export function CodeEditorPanel({
             tabIndex={mode === "text" ? 0 : -1}
             onKeyDown={handleTabKeyDown}
             onClick={() => onModeChange("text")}
-            className={`min-h-[44px] whitespace-nowrap rounded-md px-3 text-xs font-semibold ui-interactive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2 sm:min-h-[38px] sm:px-3.5 sm:text-sm ${
+            className={`min-h-[44px] whitespace-nowrap rounded-md px-2 text-xs font-semibold ui-interactive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2 sm:min-h-[38px] sm:px-3.5 sm:text-sm ${
               mode === "text"
                 ? "bg-white text-slate-900 shadow-xs"
                 : "text-slate-600 hover:text-slate-900"
@@ -176,6 +263,27 @@ export function CodeEditorPanel({
             <span className={result ? "inline" : "sm:hidden"}>Tempel Teks</span>
             <span className={result ? "hidden" : "hidden sm:inline"}>
               Tempel Teks Konfigurasi
+            </span>
+          </button>
+          <button
+            ref={filesTabRef}
+            role="tab"
+            id="tab-files"
+            type="button"
+            aria-selected={mode === "files"}
+            aria-controls="panel-files"
+            tabIndex={mode === "files" ? 0 : -1}
+            onKeyDown={handleTabKeyDown}
+            onClick={() => onModeChange("files")}
+            className={`min-h-[44px] whitespace-nowrap rounded-md px-2 text-xs font-semibold ui-interactive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2 sm:min-h-[38px] sm:px-3.5 sm:text-sm ${
+              mode === "files"
+                ? "bg-white text-slate-900 shadow-xs"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <span className={result ? "inline" : "sm:hidden"}>Upload File</span>
+            <span className={result ? "hidden" : "hidden sm:inline"}>
+              Upload / Seret File
             </span>
           </button>
           <button
@@ -188,7 +296,7 @@ export function CodeEditorPanel({
             tabIndex={mode === "github" ? 0 : -1}
             onKeyDown={handleTabKeyDown}
             onClick={() => onModeChange("github")}
-            className={`min-h-[44px] whitespace-nowrap rounded-md px-3 text-xs font-semibold ui-interactive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2 sm:min-h-[38px] sm:px-3.5 sm:text-sm ${
+            className={`min-h-[44px] whitespace-nowrap rounded-md px-2 text-xs font-semibold ui-interactive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2 sm:min-h-[38px] sm:px-3.5 sm:text-sm ${
               mode === "github"
                 ? "bg-white text-slate-900 shadow-xs"
                 : "text-slate-600 hover:text-slate-900"
@@ -196,7 +304,7 @@ export function CodeEditorPanel({
           >
             <span className={result ? "inline" : "sm:hidden"}>URL GitHub</span>
             <span className={result ? "hidden" : "hidden sm:inline"}>
-              URL Repo GitHub Publik
+              Scan Repo GitHub Publik
             </span>
           </button>
         </div>
@@ -429,6 +537,177 @@ export function CodeEditorPanel({
         </div>
       </div>
 
+      {/* Multi-File Upload / Drag & Drop Tab Panel */}
+      <div
+        role="tabpanel"
+        id="panel-files"
+        aria-labelledby="tab-files"
+        hidden={mode !== "files"}
+        className="mt-4"
+      >
+        <input
+          ref={fileInputRef}
+          id="multi-file-upload-input"
+          type="file"
+          multiple
+          onChange={handleFileInputChange}
+          className="sr-only"
+          aria-label="Pilih 1 hingga 10 file konfigurasi untuk dipindai"
+        />
+
+        <div
+          onDragEnter={handleDropZoneDragOver}
+          onDragOver={handleDropZoneDragOver}
+          onDragLeave={handleDropZoneDragLeave}
+          onDrop={handleDropZoneDrop}
+          className={`rounded-xl border-2 border-dashed p-5 text-center transition-colors sm:p-6 ${
+            isDragging
+              ? "border-blue-700 bg-blue-50/80"
+              : "border-slate-300 bg-slate-50/80 hover:border-slate-400"
+          }`}
+        >
+          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-blue-700 shadow-xs">
+            <UploadIcon className="h-5 w-5" />
+          </div>
+          <p className="mt-3 text-sm font-bold text-slate-900">
+            {isDragging
+              ? "Lepaskan file di sini untuk ditambahkan"
+              : "Seret & lepas file konfigurasi ke sini"}
+          </p>
+          <p className="mt-1 text-xs leading-relaxed text-slate-600">
+            Maksimal {MAX_GITHUB_FILES} file, total ukuran 100 KB ({" "}
+            <code className="font-mono text-slate-800">.env*</code>,{" "}
+            <code className="font-mono text-slate-800">.gitignore</code>,{" "}
+            <code className="font-mono text-slate-800">Dockerfile*</code>,{" "}
+            <code className="font-mono text-slate-800">docker-compose.yml</code>,{" "}
+            <code className="font-mono text-slate-800">*.yml</code>,{" "}
+            <code className="font-mono text-slate-800">*.tf</code>,{" "}
+            <code className="font-mono text-slate-800">*.json</code>).
+          </p>
+
+          <div className="mt-4 flex justify-center">
+            <button
+              type="button"
+              disabled={isScanning || uploadedFiles.length >= MAX_GITHUB_FILES}
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-slate-400 bg-white px-4 text-xs font-semibold text-slate-900 ui-press hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2 sm:text-sm"
+            >
+              <UploadIcon className="h-4 w-4 text-slate-700" />
+              <span>
+                {uploadedFiles.length > 0 ? "Tambah File Lagi" : "Pilih File dari Perangkat"}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Staged Files List */}
+        <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-mono text-xs font-semibold text-slate-800">
+              {uploadMetrics.count} / {MAX_GITHUB_FILES} file siap dipindai &bull;{" "}
+              {uploadMetrics.totalKbLabel} / 100 KB
+            </p>
+            {uploadedFiles.length > 0 ? (
+              <button
+                type="button"
+                disabled={isScanning}
+                onClick={onClearUploadedFiles}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-red-700 ui-interactive hover:border-red-300 hover:bg-red-50 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2"
+              >
+                <TrashIcon className="h-3.5 w-3.5" />
+                <span>Hapus Semua</span>
+              </button>
+            ) : null}
+          </div>
+
+          {uploadedFiles.length === 0 ? (
+            <p className="mt-2 text-xs text-slate-600">
+              Belum ada file dipilih. Semua file dibaca di browser dan dipindai secara stateless tanpa disimpan ke disk.
+            </p>
+          ) : (
+            <ul className="mt-2.5 space-y-2" aria-label="Daftar file siap dipindai">
+              {uploadedFiles.map((file) => (
+                <li
+                  key={file.path}
+                  className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <FileTextIcon className="h-4 w-4 shrink-0 text-slate-500" />
+                    <div className="min-w-0">
+                      <p className="truncate font-mono text-xs font-semibold text-slate-900">
+                        {file.path}
+                      </p>
+                      <p className="text-[11px] text-slate-600">
+                        {formatFileSize(file.bytes)} &bull; {file.lines.toLocaleString("id-ID")} baris
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isScanning}
+                    onClick={() => onRemoveUploadedFile(file.path)}
+                    aria-label={`Hapus file ${file.path}`}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-slate-200 text-slate-600 ui-interactive hover:border-red-200 hover:bg-red-50 hover:text-red-700 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2"
+                  >
+                    <TrashIcon className="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        {/* Inline Validation Alert */}
+        {inlineError && mode === "files" ? (
+          <p
+            role="alert"
+            className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800"
+          >
+            {inlineError}
+          </p>
+        ) : null}
+
+        {/* Action Footer */}
+        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-2 text-xs text-slate-600">
+            <ShieldLockIcon className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+            <span>
+              Cocok untuk proyek privat: nilai sensitif disensor jadi{" "}
+              <code className="font-mono font-semibold text-slate-800">
+                ***REDACTED***
+              </code>{" "}
+              sebelum ke AI.
+            </span>
+          </div>
+
+          <div className="flex shrink-0 items-center justify-end gap-2">
+            {uploadedFiles.length > 0 || result ? (
+              <button
+                type="button"
+                disabled={isScanning}
+                onClick={onReset}
+                className="min-h-[44px] shrink-0 whitespace-nowrap rounded-lg border border-slate-400 bg-white px-4 text-sm font-semibold text-slate-800 ui-interactive hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2"
+              >
+                Reset
+              </button>
+            ) : null}
+
+            <button
+              type="button"
+              disabled={isScanning || uploadedFiles.length === 0}
+              onClick={onScanFiles}
+              className="min-h-[44px] flex-1 shrink-0 whitespace-nowrap rounded-lg bg-blue-700 px-5 text-sm font-semibold text-white ui-press hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2 sm:flex-initial"
+            >
+              {isScanning
+                ? "Memindai..."
+                : result?.mode === "files"
+                  ? "Pindai Ulang"
+                  : "Pindai File"}
+            </button>
+          </div>
+        </div>
+      </div>
+
       {/* GitHub Public Repo Tab Panel */}
       <div
         role="tabpanel"
@@ -527,7 +806,8 @@ export function CodeEditorPanel({
               .env, .env.example, .gitignore, Dockerfile, docker-compose.yml, package.json
             </p>
             <p className="mt-2">
-              Untuk repositori privat, gunakan tab <strong className="text-slate-800">Tempel Teks Konfigurasi</strong> agar tidak memerlukan akses OAuth GitHub.
+              Untuk repositori privat, gunakan tab <strong className="text-slate-800">Upload / Seret File</strong> atau{" "}
+              <strong className="text-slate-800">Tempel Teks Konfigurasi</strong> agar tidak memerlukan akses OAuth GitHub.
             </p>
           </div>
         )}

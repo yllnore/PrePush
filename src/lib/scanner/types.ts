@@ -92,7 +92,7 @@ export interface ScanResult {
   checklist: ChecklistItem[];
   scannedFiles: ScannedFileSummary[];
   detectedFileType: Exclude<FileTypeOption, "auto">;
-  mode: "text" | "github";
+  mode: "text" | "github" | "files";
   repoUrl?: string;
   presetId?: string;
   durationMs: number;
@@ -128,6 +128,19 @@ export const scanRequestSchema = z.discriminatedUnion("mode", [
   z.object({
     mode: z.literal("github"),
     repoUrl: z.string().trim().max(300),
+    simulateFallback: z.boolean().optional(),
+  }),
+  z.object({
+    mode: z.literal("files"),
+    files: z
+      .array(
+        z.object({
+          path: z.string().trim().min(1).max(200),
+          content: z.string(),
+        })
+      )
+      .min(1)
+      .max(10),
     simulateFallback: z.boolean().optional(),
   }),
 ]);
