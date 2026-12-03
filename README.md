@@ -38,7 +38,38 @@ Accidental leaks of `.env` keys, hardcoded database passwords, `USER root` in Do
 - **1-Click Safe Generators:**
   - **Buat `.env.example`:** Converts your `.env` into a safe template (`YOUR_<KEY>`) while redacting any secrets—even in commented lines.
   - **Saran `.gitignore`:** Suggests missing security entries (`.env.*`, `!.env.example`, `*.pem`, `*.key`) without duplicating existing rules.
-- **GitHub Actions PR Bot:** Automated stateless PR comment check via `.github/workflows/prepush-pr-bot.yml`.
+- **GitHub Actions PR Bot:** Automated stateless PR comment check via reusable `action.yml` (`uses: yllnore/PrePush@main`) or `.github/workflows/prepush-pr-bot.yml`.
+
+---
+
+## Use as a Reusable GitHub Action (PR Bot)
+
+Add `.github/workflows/prepush.yml` to any repository to scan changed `.env`, `Dockerfile`, `docker-compose`, `package.json`, and workflow files on every pull request (100% stateless, no external AI call):
+
+```yaml
+name: PrePush PR Bot
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  prepush-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: yllnore/PrePush@main
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          fail-on-critical: "false"
+```
 
 ---
 
