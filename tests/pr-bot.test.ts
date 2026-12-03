@@ -8,6 +8,9 @@ import {
 } from "../src/lib/pr-bot/scanner";
 import { containsUnmaskedSecret } from "../src/lib/scanner/rules";
 
+const PR_NOTE_STAMP =
+  "\n\n> Diperiksa dengan [PrePush](https://prepush.vercel.app/) — cek secret & konfigurasi sebelum git push.\n\n";
+
 test("isTargetPrFile accepts config, Dockerfile, env, and workflow files only", () => {
   assert.equal(isTargetPrFile(".env"), true);
   assert.equal(isTargetPrFile("apps/api/.env.production"), true);
@@ -50,6 +53,7 @@ test("scanPrFiles produces redacted Siap Push? comment with zero secret leaks", 
   assert.ok(scan.commentBody.includes("## PrePush Security Check: Tahan Dulu"));
   assert.ok(scan.commentBody.includes("***REDACTED***"));
   assert.ok(scan.commentBody.includes("PR #12"));
+  assert.ok(scan.commentBody.includes(PR_NOTE_STAMP));
   assert.equal(scan.commentBody.includes(fakeOpenAiKey), false);
   assert.equal(containsUnmaskedSecret(scan.commentBody), false);
 });
@@ -72,6 +76,7 @@ test("scanPrFiles reports Aman untuk Push for clean configuration files", () => 
   assert.equal(scan.hasCritical, false);
   assert.equal(scan.result.status, "safe");
   assert.ok(scan.commentBody.includes("## PrePush Security Check: Aman untuk Push"));
+  assert.ok(scan.commentBody.includes(PR_NOTE_STAMP));
 });
 
 test("upsertPrComment creates a new comment when marker does not exist and updates when it does", async () => {

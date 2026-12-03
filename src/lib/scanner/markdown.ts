@@ -37,28 +37,28 @@ export function generatePrMarkdown(result: ScanResult): string {
 
   if (result.findings.length === 0) {
     lines.push("Seluruh file konfigurasi yang diperiksa lolos aturan keamanan PrePush tanpa temuan.");
-    return lines.join("\n");
-  }
+  } else {
+    lines.push("| Tingkat | Aturan | Lokasi | Ringkasan |");
+    lines.push("|---|---|---|---|");
 
-  lines.push("| Tingkat | Aturan | Lokasi | Ringkasan |");
-  lines.push("|---|---|---|---|");
+    for (const finding of result.findings) {
+      const cleanSnippet = finding.maskedSnippet.replace(/^\d+\s*\|\s*/, "");
+      const summary = `${escapeMarkdownCell(finding.title)} (\`${escapeMarkdownCell(cleanSnippet)}\`)`;
+      lines.push(
+        `| ${SEVERITY_LABEL[finding.severity]} | \`${finding.ruleId}\` | \`${finding.fileName}:${finding.line}\` | ${summary} |`
+      );
+    }
 
-  for (const finding of result.findings) {
-    const cleanSnippet = finding.maskedSnippet.replace(/^\d+\s*\|\s*/, "");
-    const summary = `${escapeMarkdownCell(finding.title)} (\`${escapeMarkdownCell(cleanSnippet)}\`)`;
-    lines.push(
-      `| ${SEVERITY_LABEL[finding.severity]} | \`${finding.ruleId}\` | \`${finding.fileName}:${finding.line}\` | ${summary} |`
-    );
-  }
-
-  const actionable = result.findings.filter((f) => f.severity !== "info");
-  if (actionable.length > 0) {
-    lines.push("");
-    lines.push("### Langkah Perbaikan Cepat");
-    for (const item of actionable) {
-      lines.push(`- [ ] ${item.quickFixStep} (\`${item.fileName}:${item.line}\`)`);
+    const actionable = result.findings.filter((f) => f.severity !== "info");
+    if (actionable.length > 0) {
+      lines.push("");
+      lines.push("### Langkah Perbaikan Cepat");
+      for (const item of actionable) {
+        lines.push(`- [ ] ${item.quickFixStep} (\`${item.fileName}:${item.line}\`)`);
+      }
     }
   }
 
+  lines.push("", "> Diperiksa dengan [PrePush](https://prepush.vercel.app/) — cek secret & konfigurasi sebelum git push.");
   return lines.join("\n");
 }

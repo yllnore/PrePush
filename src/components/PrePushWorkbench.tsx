@@ -30,6 +30,8 @@ import {
 } from "@/lib/scanner/types";
 
 const GITHUB_REPO_URL_PREFIX = /^https?:\/\/(?:www\.)?github\.com\/[^/\s]+\/[^/\s]+/i;
+const FOOTER_ACTION_CLASS =
+  "inline-flex min-h-11 items-center rounded-sm font-semibold underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2";
 
 export function PrePushWorkbench() {
   const [mode, setMode] = useState<WorkbenchMode>("text");
@@ -170,6 +172,22 @@ export function PrePushWorkbench() {
       return false;
     }
   }, []);
+
+  const handleShare = useCallback(async () => {
+    const shareData = { title: "PrePush", url: "https://prepush.vercel.app/" };
+
+    try {
+      if (typeof navigator.share === "function" && (navigator.canShare?.(shareData) ?? true)) {
+        await navigator.share(shareData);
+        return;
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+    }
+
+    const copied = await copyToClipboard(shareData.url);
+    showToast(copied ? "Tautan Disalin" : "Gagal menyalin tautan.");
+  }, [copyToClipboard, showToast]);
 
   const executeScan = useCallback(
     async (
@@ -645,24 +663,40 @@ export function PrePushWorkbench() {
       </main>
 
       <footer className="mt-8 border-t border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-[1380px] flex-col gap-2 px-4 py-4 text-xs text-slate-600 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
-          <p>
+        <div className="mx-auto flex max-w-[1380px] flex-col gap-x-8 gap-y-2 px-4 py-4 text-xs text-slate-600 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:px-8">
+          <p className="max-w-md leading-relaxed">
             PrePush (MVP): pemindaian stateless, tanpa login, batas input 100 KB atau 10 file repo GitHub publik.
           </p>
-          <div className="flex items-center gap-4">
-            <button
-              type="button"
-              onClick={() => setIsRulesModalOpen(true)}
-              className="inline-flex min-h-[44px] items-center font-semibold text-slate-700 underline-offset-4 hover:text-slate-900 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2 sm:min-h-[32px]"
-            >
-              Lihat {CORE_RULES.length} Aturan Inti
-            </button>
-            <a
-              href="#top"
-              className="inline-flex min-h-[44px] items-center font-semibold text-slate-700 underline-offset-4 hover:text-slate-900 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2 sm:min-h-[32px]"
-            >
-              Kembali ke Atas
-            </a>
+          <div className="flex flex-col gap-x-6 sm:flex-row sm:flex-wrap">
+            <div className="flex flex-wrap items-center gap-x-4 text-blue-700">
+              <a
+                href="https://github.com/yllnore/PrePush"
+                target="_blank"
+                rel="noopener noreferrer"
+                className={FOOTER_ACTION_CLASS}
+              >
+                Beri Bintang di GitHub
+              </a>
+              <a
+                href="https://github.com/yllnore/PrePush/issues/new"
+                target="_blank"
+                rel="noopener noreferrer"
+                className={FOOTER_ACTION_CLASS}
+              >
+                Laporkan Bug / Usulkan Aturan
+              </a>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 text-slate-700">
+              <button type="button" onClick={handleShare} className={`${FOOTER_ACTION_CLASS} text-blue-700`}>
+                Bagikan
+              </button>
+              <button type="button" onClick={() => setIsRulesModalOpen(true)} className={FOOTER_ACTION_CLASS}>
+                Lihat {CORE_RULES.length} Aturan Inti
+              </button>
+              <a href="#top" className={FOOTER_ACTION_CLASS}>
+                Kembali ke Atas
+              </a>
+            </div>
           </div>
         </div>
       </footer>
