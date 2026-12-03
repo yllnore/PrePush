@@ -8,6 +8,7 @@ import { PrMarkdownModal } from "@/components/PrMarkdownModal";
 import { ResultsPanel } from "@/components/ResultsPanel";
 import { RulesReferenceModal } from "@/components/RulesReferenceModal";
 import { Toast } from "@/components/Toast";
+import { trackPrePushEvent } from "@/lib/analytics";
 import {
   validateAndMergeUploadedFiles,
   type UploadedFileItem,
@@ -27,6 +28,8 @@ import {
   type ScanFinding,
   type ScanResult,
 } from "@/lib/scanner/types";
+
+const GITHUB_REPO_URL_PREFIX = /^https?:\/\/(?:www\.)?github\.com\/[^/\s]+\/[^/\s]+/i;
 
 export function PrePushWorkbench() {
   const [mode, setMode] = useState<WorkbenchMode>("text");
@@ -198,6 +201,7 @@ export function PrePushWorkbench() {
       }, 220);
 
       try {
+        trackPrePushEvent({ name: "scan_started", mode: payload.mode });
         const response = await fetch("/api/scan", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -215,7 +219,9 @@ export function PrePushWorkbench() {
           return;
         }
 
-        setResult(data as ScanResult);
+        const scanResult = data as ScanResult;
+        setResult(scanResult);
+        trackPrePushEvent({ name: "scan_completed", mode: payload.mode, status: scanResult.status });
         setIsEditingResult(false);
 
         if (typeof window !== "undefined" && window.innerWidth < 1024) {
@@ -309,7 +315,7 @@ export function PrePushWorkbench() {
       return;
     }
 
-    if (!/^https?:\/\/(?:www\.)?github\.com\/[^/\s]+\/[^/\s]+/i.test(trimmed)) {
+    if (!GITHUB_REPO_URL_PREFIX.test(trimmed)) {
       setInlineError(
         "Format URL harus mengarah ke repositori GitHub publik (https://github.com/owner/repo)."
       );
@@ -355,6 +361,7 @@ export function PrePushWorkbench() {
         }
 
         setUploadedFiles(validated.files);
+        trackPrePushEvent({ name: "files_uploaded", count: filesArray.length });
         setInlineError(null);
         setError(null);
       } catch {
@@ -429,26 +436,22 @@ export function PrePushWorkbench() {
     [copyToClipboard, showToast]
   );
 
-  const handleOpenPrModal = useCallback(async () => {
-    setIsPrModalOpen(true);
+  const copyPrMarkdown = useCallback(async (showFailure: boolean) => {
     if (!prMarkdown) return;
     const ok = await copyToClipboard(prMarkdown);
     setPrCopied(ok);
     if (ok) {
+      trackPrePushEvent({ name: "pr_note_copied" });
       showToast("Catatan PR (Markdown) disalin ke clipboard.");
+    } else if (showFailure) {
+      showToast("Gagal menyalin otomatis. Blok teks Markdown untuk menyalin manual.");
     }
   }, [copyToClipboard, prMarkdown, showToast]);
 
-  const handleCopyPrMarkdown = useCallback(async () => {
-    if (!prMarkdown) return;
-    const ok = await copyToClipboard(prMarkdown);
-    setPrCopied(ok);
-    showToast(
-      ok
-        ? "Catatan PR (Markdown) disalin ke clipboard."
-        : "Gagal menyalin otomatis. Blok teks Markdown untuk menyalin manual."
-    );
-  }, [copyToClipboard, prMarkdown, showToast]);
+  const handleOpenPrModal = useCallback(async () => {
+    setIsPrModalOpen(true);
+    await copyPrMarkdown(false);
+  }, [copyPrMarkdown]);
 
   const handleJumpToGithubMode = useCallback(() => {
     setMode("github");
@@ -590,6 +593,11 @@ export function PrePushWorkbench() {
                 setRepoUrl(val);
                 setInlineError(null);
               }}
+              onRepoUrlPaste={(text) => {
+                if (GITHUB_REPO_URL_PREFIX.test(text.trim())) {
+                  trackPrePushEvent({ name: "github_url_pasted" });
+                }
+              }}
               repoUrlInputRef={repoUrlInputRef}
               isScanning={isScanning}
               result={result}
@@ -663,7 +671,7 @@ export function PrePushWorkbench() {
         isOpen={isPrModalOpen}
         markdown={prMarkdown}
         copied={prCopied}
-        onCopy={handleCopyPrMarkdown}
+        onCopy={() => copyPrMarkdown(true)}
         onClose={() => setIsPrModalOpen(false)}
       />
 

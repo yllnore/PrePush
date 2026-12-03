@@ -44,6 +44,7 @@ interface CodeEditorPanelProps {
   onClearUploadedFiles: () => void;
   repoUrl: string;
   onRepoUrlChange: (value: string) => void;
+  onRepoUrlPaste: (text: string) => void;
   repoUrlInputRef: RefObject<HTMLInputElement | null>;
   isScanning: boolean;
   result: ScanResult | null;
@@ -109,6 +110,7 @@ export function CodeEditorPanel({
   onClearUploadedFiles,
   repoUrl,
   onRepoUrlChange,
+  onRepoUrlPaste,
   repoUrlInputRef,
   isScanning,
   result,
@@ -735,6 +737,7 @@ export function CodeEditorPanel({
             type="url"
             value={repoUrl}
             onChange={(event) => onRepoUrlChange(event.target.value)}
+            onPaste={(event) => onRepoUrlPaste(event.clipboardData.getData("text/plain"))}
             placeholder="https://github.com/owner/repo"
             aria-invalid={Boolean(inlineError && mode === "github")}
             aria-describedby="github-url-hint"

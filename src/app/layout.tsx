@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import { PrePushAnalytics } from "@/components/PrePushAnalytics";
 import { CORE_RULES } from "@/lib/scanner/rules";
 import "./globals.css";
 
@@ -62,6 +63,7 @@ export default function RootLayout({
           Langsung ke area pemindaian
         </a>
         {children}
+        <PrePushAnalytics />
       </body>
     </html>
   );
